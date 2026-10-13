@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
+from starlette.types import ASGIApp
 
 from app.api.router import router
 from app.core.config import get_settings
@@ -48,7 +49,22 @@ def _warn_on_hosted_database_in_development() -> None:
 
 _warn_on_hosted_database_in_development()
 
-app = FastAPI(
+class CorsFastAPI(FastAPI):
+    """Apply CORS outside the server error handler, including unhandled 500s."""
+
+    def build_middleware_stack(self) -> ASGIApp:
+        return CORSMiddleware(
+            super().build_middleware_stack(),
+            allow_origins=settings.CORS_ORIGINS,
+            allow_origin_regex=settings.cors_origin_regex,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+            expose_headers=["X-Request-ID"],
+        )
+
+
+app = CorsFastAPI(
     title="Ignition API",
     description="Single-tenant education platform — staff CRM and student portal.",
     version="0.1.0",
@@ -67,21 +83,11 @@ app.state.limiter = limiter
 # BaseHTTPMiddleware layers read the body through an anyio task group, which
 # would wrap its mid-stream 413 in an ExceptionGroup that FastAPI then reports
 # as a generic 400. In here it still runs before any route code, and its 413
-# picks up the request id and security headers on the way out. CORS stays
-# outermost so every error, 413 included, carries the headers a browser needs
-# to show the real status instead of a generic CORS failure.
+# picks up the request id and security headers on the way out. CorsFastAPI
+# wraps the complete stack, including Starlette's ServerErrorMiddleware.
 app.add_middleware(BodySizeLimitMiddleware, max_body_bytes=settings.MAX_REQUEST_BODY_MB * 1024 * 1024)
 app.add_middleware(RequestContextMiddleware)
 app.add_middleware(SecurityHeadersMiddleware, hsts=settings.is_production)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=settings.cors_origin_regex,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["X-Request-ID"],
-)
 
 
 @app.exception_handler(RateLimitExceeded)
