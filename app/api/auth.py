@@ -62,7 +62,7 @@ async def get_current_user(
     user_id = payload.get("sub")
     session_id = payload.get("sid")
     if not user_id or not session_id:
-        raise UnauthorizedException("Invalid token payload")
+        raise UnauthorizedException("Invalid token payload found")
     try:
         user_uuid = uuid.UUID(str(user_id))
         session_uuid = uuid.UUID(str(session_id))
